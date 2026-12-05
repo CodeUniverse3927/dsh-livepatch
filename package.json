@@ -5,7 +5,7 @@
   "author": "COSMOS",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Alterssss/dsh-livepatch.git"
+    "url": "https://github.com/CodeUniverse3927/dsh-livepatch.git"
   },
   "description": "热生效与 MCP 管理单一入口：插件层对账 + MCP 就地重连，改完不必重启 DSH",
   "type": "module",
