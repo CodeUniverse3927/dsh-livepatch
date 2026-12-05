@@ -1,0 +1,55 @@
+{
+  "name": "dsh-livepatch",
+  "version": "1.0.0",
+  "private": false,
+  "author": "COSMOS",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Alterssss/dsh-livepatch.git"
+  },
+  "description": "热生效与 MCP 管理单一入口：插件层对账 + MCP 就地重连，改完不必重启 DSH",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": {
+      "default": "./client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "client.js",
+    "public",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.3"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "hmr",
+    "hot-reload",
+    "mcp"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/run.mjs"
+  }
+}

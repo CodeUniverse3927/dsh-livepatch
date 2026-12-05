@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dsh-livepatch · 热加载</title>
+<style>
+:root{--bg:#fbfbfd;--fg:#1d1d1f;--mut:#6b6b70;--line:#e3e3e8;--accent:#0a7cff;--warn:#b0442c;--ok:#1a7f4b}
+@media (prefers-color-scheme:dark){:root{--bg:#111114;--fg:#ececf1;--mut:#9a9aa2;--line:#2a2a31;--accent:#4c9dff;--warn:#e0785f;--ok:#4cc38a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:26px 20px 64px}
+h1{font-size:19px;margin:0 0 4px}
+.sub{color:var(--mut);font-size:12.5px;margin-bottom:16px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600;font-size:12px}
+code{font:12px ui-monospace,Consolas,monospace;color:var(--mut);word-break:break-all}
+button{font:inherit;padding:5px 11px;border:1px solid var(--line);background:transparent;color:var(--fg);border-radius:7px;cursor:pointer}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{color:#fff;opacity:.9}
+button.danger:hover{border-color:var(--warn);color:var(--warn)}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;border:1px solid var(--line);color:var(--mut)}
+.pill.on{color:var(--ok);border-color:currentColor}
+.pill.off{color:var(--warn);border-color:currentColor}
+form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:24px;padding:16px;border:1px solid var(--line);border-radius:11px}
+form h2{grid-column:1/-1;font-size:14px;margin:0 0 2px}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut)}
+input,select{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--fg)}
+.full{grid-column:1/-1}
+#msg{margin-top:14px;font-size:12.5px;color:var(--mut);min-height:18px;white-space:pre-wrap}
+.err{color:var(--warn)}.okc{color:var(--ok)}
+</style>
+</head>
+<body>
+<main>
+  <h1>dsh-livepatch · 热加载</h1>
+  <div class="sub" id="sub">加载中…</div>
+  <div class="bar" id="badges" style="margin-bottom:10px"></div>
+  <div class="bar">
+    <button id="refresh">刷新数据</button>
+    <button id="apply" class="primary">一键热生效</button>
+    <button id="reload">刷新界面</button>
+    <span class="pill" id="ver">版本 -</span>
+  </div>
+  <table>
+    <thead><tr><th>服务器</th><th>传输</th><th>命令 / URL</th><th>状态</th><th>工具</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="msg"></div>
+
+  <form id="f">
+    <h2>新增 / 编辑服务器</h2>
+    <label>名称（serverName）<input name="serverName" required placeholder="my-server"></label>
+    <label>传输<select name="transport"><option value="stdio">stdio（本地命令）</option><option value="http">http（URL）</option></select></label>
+    <label class="full">命令（stdio）<input name="command" placeholder="C:\Program Files\Python312\python.exe"></label>
+    <label class="full">参数（空格分隔，stdio）<input name="args" placeholder="D:\0-Znj\AI\sw-mcp-plugin\run_server.py"></label>
+    <label class="full">URL（http）<input name="url" placeholder="https://example/mcp"></label>
+    <div class="full bar"><button class="primary" type="submit">保存并热生效</button><button type="reset">清空</button></div>
+  </form>
+</main>
+<script>
+var API = "/dsh-livepatch/api";
+var rowsEl = document.getElementById("rows");
+var msgEl = document.getElementById("msg");
+var subEl = document.getElementById("sub");
+var verEl = document.getElementById("ver");
+var baseHash = null;
+
+// 客户端包指纹：页面启动时的值记下来，之后每 5 秒比对一次，变了就喊「有新版本」。
+function checkVersion() {
+  return api("/version").then(function (r) {
+    if (!r || !r.ok || !r.clientHash) return;
+    if (baseHash === null) {
+      baseHash = r.clientHash;
+      verEl.textContent = "版本 " + baseHash;
+      verEl.className = "pill";
+      return;
+    }
+    if (r.clientHash !== baseHash) {
+      verEl.textContent = "有新版本 " + r.clientHash + " · 点「刷新界面」";
+      verEl.className = "pill off";
+    }
+  }).catch(function () {});
+}
+
+function say(text, cls) { msgEl.className = cls || ""; msgEl.textContent = text || ""; }
+function esc(v) {
+  return String(v == null ? "" : v).replace(/[&<>"]/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+  });
+}
+function api(path, body) {
+  return fetch(API + path, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined
+  }).then(function (r) { return r.json(); });
+}
+function show(res) {
+  if (!res) return;
+  var bits = [res.state];
+  if (res.code) bits.push(res.code);
+  if (res.elapsedMs != null) bits.push(res.elapsedMs + " ms");
+  if (res.message) bits.push(res.message);
+  say(bits.join(" · "), res.ok ? "okc" : "err");
+}
+function act(fn, label) {
+  say(label + "…");
+  return fn().then(function (r) { show(r); return load(); })
+    .catch(function (e) { say(String(e), "err"); });
+}
+function pill(r) {
+  if (!r.mounted) return '<span class="pill">未挂载</span>';
+  if (r.phase === "active") return '<span class="pill on">已连接</span>';
+  if (r.phase === "disposed") return '<span class="pill off">已停用</span>';
+  return '<span class="pill">' + esc(r.phase) + '</span>';
+}
+function rowHtml(x) {
+  var target = x.transport === "http" ? x.url : x.command;
+  var ops = ['<button data-k="restart" data-n="' + esc(x.serverName) + '">重连</button>'];
+  if (x.managed) {
+    ops.push(x.phase === "disposed"
+      ? '<button data-k="enable" data-n="' + esc(x.serverName) + '">启用</button>'
+      : '<button data-k="disable" data-n="' + esc(x.serverName) + '">停用</button>');
+    ops.push('<button class="danger" data-k="delete" data-n="' + esc(x.serverName) + '">删除</button>');
+  }
+  return "<tr><td><b>" + esc(x.serverName) + "</b>" + (x.managed ? "" : "<br><code>只读</code>") +
+    "</td><td>" + esc(x.transport) + "</td><td><code>" + esc(target || "-") +
+    "</code></td><td>" + pill(x) + "</td><td>" + x.toolCount +
+    '</td><td style="text-align:right">' + ops.join(" ") + "</td></tr>";
+}
+function load() {
+  return api("/mcp/inventory").then(function (r) {
+    var list = (r.inventory || []);
+    var managed = list.filter(function (x) { return x.managed; }).length;
+    subEl.textContent = list.length + " 台服务器 · 补丁层可管理 " + managed + " 台";
+    if (!list.length) { rowsEl.innerHTML = '<tr><td colspan="6">还没有配置 MCP 服务器</td></tr>'; return; }
+    rowsEl.innerHTML = list.map(rowHtml).join("");
+  });
+}
+rowsEl.addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-k]");
+  if (!b) return;
+  var n = b.dataset.n, k = b.dataset.k;
+  if (k === "delete" && !confirm("删除 " + n + " ？会同时清掉它的覆盖行（有备份）")) return;
+  act(function () { return api("/mcp/" + k, { serverName: n }); }, k + " " + n);
+});
+document.getElementById("refresh").onclick = function () { act(function () { return api("/mcp/inventory").then(function () { return null; }); }, "刷新"); };
+document.getElementById("reload").onclick = function () { location.reload(); };
+document.getElementById("apply").onclick = function () { act(function () { return api("/profile/apply", {}); }, "热生效"); };
+document.getElementById("f").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var f = new FormData(e.target);
+  var p = { serverName: String(f.get("serverName") || "").trim() };
+  if ((f.get("transport") || "stdio") === "http") {
+    p.url = String(f.get("url") || "").trim();
+  } else {
+    p.command = String(f.get("command") || "").trim();
+    var a = String(f.get("args") || "").trim();
+    if (a) p.args = a.split(/\s+/);
+  }
+  act(function () { return api("/mcp/save", p); }, "保存 " + p.serverName);
+});
+function loadStatus() {
+  return api("/status").then(function (s) {
+    if (!s || !s.ok) return;
+    var b = document.getElementById("badges");
+    if (!b) return;
+    b.innerHTML =
+      '<span class="pill ' + (s.enabled ? "on" : "off") + '">' + (s.enabled ? "热生效已开" : "总开关已关") + "</span>" +
+      '<span class="pill ' + (s.hmrAvailable ? "on" : "off") + '">' + (s.hmrAvailable ? "hmr 可用" : "hmr 缺失") + "</span>" +
+      '<span class="pill">' + s.serverCount + " 台服务器</span>" +
+      '<span class="pill">v' + esc(s.version) + "</span>";
+  }).catch(function () {});
+}
+load().catch(function (e) { say(String(e), "err"); });
+loadStatus();
+checkVersion();
+setInterval(checkVersion, 5000);
+</script>
+</body>
+</html>

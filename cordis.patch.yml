@@ -1,0 +1,8 @@
+# dsh-livepatch 的装载声明：热生效单一入口（插件层对账 + MCP 就地重连）。
+# 只插自己一行，上游任何插件配置字段都不动。
+- insert:
+    - id: dsh-livepatch
+      name: dsh-livepatch
+      config:
+        # 一键关：false 时所有写操作一律 Refused，只读路由仍可用。
+        enabled: true

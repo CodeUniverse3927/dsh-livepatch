@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+# 证据/运行数据从不入库（在 ~/.dsh/hotswap，不在插件目录）
+evidence/
+journal.jsonl
+
+*.tgz
