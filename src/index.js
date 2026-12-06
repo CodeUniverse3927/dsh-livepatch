@@ -198,3 +198,21 @@ function mount(ctx, cfg) {
       const ws = hostCtx && (hostCtx.webServer || (typeof hostCtx.get === 'function' ? hostCtx.get('webServer') : undefined))
       if (!ws || typeof ws.register !== 'function') return
       register(hostCtx, ws)
+    })
+  }
+}
+
+export function apply(ctx, config = {}) {
+  const cfg = config && typeof config === 'object' ? config : {}
+  record('boot', { version: VERSION, enabled: isEnabled(cfg), pid: process.pid })
+  try {
+    mount(ctx, cfg)
+  } catch (error) {
+    record('error', { module: 'routes', message: String((error && error.message) || error) })
+  }
+  try {
+    mountTools(ctx)
+  } catch (error) {
+    record('error', { module: 'tools', message: String((error && error.message) || error) })
+  }
+}

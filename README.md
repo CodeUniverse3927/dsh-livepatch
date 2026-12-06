@@ -2,7 +2,7 @@
 
 > 改完插件、UI 或 MCP 配置，**不重启 DSH 就生效**。所有能力同时做成模型可直接调用的工具，并在一行小字里报告这一轮到底重载了什么、成没成。
 
-- 版本：**1.0.0**（首个正式版）
+- 版本：**1.1.1**（lib 模块硬重载 + 真实命中计数 + diag 诊断）
 - 运行环境：DSH >= 0.2.2-rc.3，Node >= 22
 - 零外部依赖（js-yaml 已随包 vendor），客户端手写、无构建步骤
 - 作者：COSMOS
@@ -17,7 +17,7 @@ dsh-livepatch 把「重启」拆成几件能在运行中完成的事：
 
 | 层 | 做法 | 结果 |
 | --- | --- | --- |
-| 插件代码 | 清掉该包的 ESM 模块缓存（`loader.internal.loadCache`）再让 loader 重新导入 | 改完源码立即生效，不用重启进程 |
+| 插件代码 | 按键逐出该包的 ESM 缓存（`loader.internal.loadCache`）后 `disable→enable` 重新 import | 改完源码立即生效，不用重启进程（1.1.1 起对 lib/子模块也成立） |
 | 插件清单 | 调宿主 `hmr.reconcileProfile()` 对账 | 清单/补丁层改动一次请求生效 |
 | 插件启停 | `entry.update({ disabled })` | 运行中卸载/装载单个插件 |
 | MCP 服务器 | 取 loader 条目重连 | 改配置或挂死后就地重连 |
@@ -26,6 +26,22 @@ dsh-livepatch 把「重启」拆成几件能在运行中完成的事：
 每次写操作都留证据（`evidence/<opId>.json` + `journal.jsonl` 一行一操作），并给出 `Committed / RestartRequired / Refused / Failed` 的明确状态，**不猜「应该成功了」**。
 
 ---
+
+## 为什么改 lib 模块曾经不生效（1.1.1 已修）
+
+两个叠加的坑：
+
+1. **`entry.refresh()` 只重建 fiber，不重读磁盘**。模块常量（版本号、工具描述、路由表）都来自已求值的模块，refresh 拿回的还是旧对象，日志却照报 `Committed`。
+2. **旧的逐出办法是「遍历文件拼 URL 再删缓存」**。loader 的 `loadCache` 键是真实路径的 `file://` URL（包经 junction/realpath 装载时常与拼接值对不上），删 0 条照样返回文件数（曾见 `evictedModules=311`，实际命中 0）。
+
+1.1.1 的做法：
+
+- **按键反查逐出**：扫描 `loader.internal.loadCache` 的全部键，用包目录（含 `realpathSync` 结果与 `node_modules/<name>/` 片段）匹配，只统计真实命中，`evictedModules` / `scannedModules` 如实相报。
+- **`reload_one` 默认硬重载**：逐出后 `entry.update({ disabled: true })` → `entry.update({ disabled: false })`，这是 cordis 真正重新 import 模块的入口。
+- **自身也能自愈**：对 `dsh-livepatch` 自己，先排定 500ms 后的自动装载（全局定时器不依赖工具注册表），再卸载自己；`/status` 的版本号立刻换成新值。
+- **排障入口**：`lp_plugins action=diag`（可带 `package`）列出 hmr 服务方法、`loader.internal` 键、`loadCache` 大小与样本键、该包命中的缓存条目数。
+
+实测（2026-12-05）：给 `dsh-thinking/lib/api.js` 加一个字段 → `reload_one` 命中 62/2109 项 → 接口立即返回新字段；回滚后再重载，字段消失。`dsh-livepatch` 自身 1.1.0→1.1.1 也靠这条路径生效。
 
 ## 给模型用的三个工具
 
@@ -36,7 +52,7 @@ dsh-livepatch 把「重启」拆成几件能在运行中完成的事：
 | action | 作用 |
 | --- | --- |
 | `list` | 列出每个包的状态：正常 / 幽灵 / 未登记 / 宿主内置 / 未挂载，附条目数与活跃数 |
-| `reload_one` | **单包**重载（需 `package`）：先逐出该包的 ESM 缓存，再重载这一个包 |
+| `reload_one` | **单包**硬重载（需 `package`）：按键逐出 ESM 缓存 → `disable→enable` 重新装载；`mode:soft` 退回只 refresh（不换代码，仅排障） |
 | `reload` | 全量对账（只逐出磁盘有变化的包） |
 | `enable` / `disable` | 运行中启停一个包（需 `package`） |
 | `reload_everything` | 插件 + 全部 MCP 一键重载（最后手段） |
@@ -142,12 +158,12 @@ dsh plugin --profile desktop add ./dsh-livepatch-1.0.0.tgz
 ## 安全边界与保护
 
 - **保护名单**：`webserver`、`web*`、`modules`、`connection`、`api-gateway`、`api-remotes`、`typert*`、`client-runtime`、`client-hmr`、`hmr`、`cordis-client-runner` 这些界面赖以生存的条目不允许重载/启停，尝试会直接返回 `Refused` 并列出名单。
-- **自身不参与代码逐出**：正在执行重载的模块不能中途被换掉，所以 `dsh-livepatch` 自己的代码改动仍需重启一次。
+- **自身用「延迟自动装载」自愈**：卸载自己前先用全局定时器排定 500ms 后的重新装载，因此 `dsh-livepatch` 自己的代码改动也不用重启；该路径失败时才需要重启一次。
 - **写操作串行**：全局锁 + 证据落盘，并发会返回 busy 而不是排队。
 
 ## 已知限制
 
-1. **插件代码逐出对「子模块」依赖 Node 的 `loader.internal.loadCache`**——宿主若不暴露它，会退回普通重载并如实报告。
+1. **插件代码逐出依赖 Node 的 `loader.internal.loadCache`**——宿主若不暴露它，`reload_one` 会退回全量对账（`applyProfile`）并如实报告 `evictedModules`。硬重载期间该插件会短暂卸载（毫秒级），有状态插件（如思考面板）可能丢一次未落盘的会话态。
 2. **MCP 的 on-demand（按需连接）档未实现**：宿主内置的 `@deepseek-ai/dsh-mcp-client` 配置 schema 只有 `serverName/transport/command/args/env/url`，要做「不连接也能调用」必须自建 MCP 客户端代理，属另一层工程。现在提供的是「逐工具禁用」这一半。
 3. **整页刷新依赖页面侧的轮询**：如果页面停留在极旧版本（没有轮询那段代码），自动刷新不会触发，需要手动刷新一次。
 4. **浏览器 UI 不重载自己**：改 `client.js` 必须整页刷新（工具 `lp_ui_reload` 就是干这个的）。

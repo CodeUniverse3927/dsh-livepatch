@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { CodedError, CODE, makeResult, stateForCode } from './contracts.js'
 import { acquireLock, record, releaseLock, saveEvidence } from './evidence.js'
-import { applyProfile, reloadPackage } from './profile.js'
+import { applyProfile, hardReloadPackage, reloadPackage } from './profile.js'
 import { restartServer } from './mcp.js'
 
 const KINDS = new Set(['profile.apply', 'profile.reload', 'mcp.restart'])
@@ -41,7 +41,11 @@ export async function run(ctx, request) {
     held = true
     let engine
     if (request.kind === 'profile.apply') engine = await applyProfile(ctx)
-    else if (request.kind === 'profile.reload') engine = await reloadPackage(ctx, request.package)
+    else if (request.kind === 'profile.reload') {
+      engine = request.mode === 'soft'
+        ? await reloadPackage(ctx, request.package)
+        : await hardReloadPackage(ctx, request.package)
+    }
     else engine = { state: 'Committed', changed: await restartServer(ctx, request.serverName) }
     const out = makeResult({
       opId, kind, state: engine.state, elapsedMs: Date.now() - t0,
