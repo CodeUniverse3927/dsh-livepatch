@@ -336,7 +336,6 @@ window.__ModuleLoader__.load({
     // ---------- 插件视图 ----------
     function GhostView(props) {
       const { ghosts, load, busy, onOp } = props;
-      const [showBuiltin, setShowBuiltin] = React.useState(false);
       const [q, setQ] = React.useState('');
       const c = (ghosts && ghosts.counts) || {};
       const cards = [
@@ -354,7 +353,7 @@ window.__ModuleLoader__.load({
       );
       const missing = ((ghosts && ghosts.notMounted) || []).map((name) => ({ package: name, verdict: 'not-mounted', mounted: false }));
       const all = mounted.concat(missing)
-        .filter((r) => showBuiltin || r.verdict !== 'host-builtin')
+        .filter((r) => r.verdict !== 'host-builtin')
         .filter((r) => {
           const s = q.trim().toLowerCase();
           return s === '' || String(r.package || '').toLowerCase().includes(s);
@@ -368,10 +367,7 @@ window.__ModuleLoader__.load({
       return h('div', null,
         h('div', { className: 'lp-bar' },
           h(Btn, { primary: true, onClick: load }, '重新体检'),
-          h('input', { className: 'lp-input lp-search', placeholder: '按包名过滤', value: q, onChange: (e) => setQ(e.target.value) }),
-          h('label', { className: 'lp-sub', style: { display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' } },
-            h('input', { type: 'checkbox', checked: showBuiltin, onChange: (e) => setShowBuiltin(e.target.checked) }),
-            '显示宿主内置（' + (c.hostBuiltin == null ? '-' : c.hostBuiltin) + '）')),
+          h('input', { className: 'lp-input lp-search', placeholder: '按包名过滤', value: q, onChange: (e) => setQ(e.target.value) })),
         h('div', { className: 'lp-cards' },
           cards.map(([k, v, tone]) => h('div', { key: k, className: 'lp-card' },
             h('div', { className: 'lp-k' }, k),
@@ -385,10 +381,6 @@ window.__ModuleLoader__.load({
             ? all.map((r) => h('div', { className: 'lp-item', key: r.package },
                 h('span', { className: 'lp-mono', style: { opacity: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.package),
                 h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 } },
-                  h('span', { className: 'lp-sub', style: { whiteSpace: 'nowrap' } },
-                    r.verdict === 'not-mounted'
-                      ? '清单有、进程没挂载'
-                      : '条目 ' + r.entries + ' · 活跃 ' + r.active + ' · 清单 ' + (r.inManifest ? '有' : '无') + ' · 磁盘 ' + (r.onDisk ? '有' : '无')),
                   h('span', { className: tones((VERDICT[r.verdict] || {}).tone), style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', whiteSpace: 'nowrap' } },
                     h('span', { className: 'lp-dot' }), (VERDICT[r.verdict] || {}).label || r.verdict),
                   h(Btn, { small: true, disabled: busy, onClick: () => reloadOne(r) }, '重载'))))
